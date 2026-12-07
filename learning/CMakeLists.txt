@@ -3,11 +3,14 @@ set(CMAKE_ASC_ARCHITECTURES "dav-3510")
 find_package(ASC REQUIRED)
 project(first_kernel_demo LANGUAGES ASC CXX)
 
+set(CANN_ROOT_HINTS
+    "${ASCEND_HOME_PATH}" "$ENV{ASCEND_HOME_PATH}"
+    "${ASCEND_TOOLKIT_HOME}" "$ENV{ASCEND_TOOLKIT_HOME}"
+    "${ASCEND_CANN_PACKAGE_PATH}"
+)
 find_path(CANN_ACL_INCLUDE_DIR
     NAMES acl/acl.h
-    HINTS "${ASCEND_HOME_PATH}" "$ENV{ASCEND_HOME_PATH}"
-          "${ASCEND_TOOLKIT_HOME}" "$ENV{ASCEND_TOOLKIT_HOME}"
-          "${ASCEND_CANN_PACKAGE_PATH}"
+    HINTS ${CANN_ROOT_HINTS}
     PATH_SUFFIXES include runtime/include "${CMAKE_SYSTEM_PROCESSOR}-linux/include" aarch-linux/include
     NO_DEFAULT_PATH
     DOC "CANN include directory containing acl/acl.h"
@@ -20,12 +23,24 @@ if(NOT EXISTS "${CANN_ACL_INCLUDE_DIR}/acl/acl.h")
 endif()
 message(STATUS "CANN ACL include directory: ${CANN_ACL_INCLUDE_DIR}")
 
-set_source_files_properties(kernel/first_kernel.cpp PROPERTIES LANGUAGE ASC)
-
-add_executable(first_kernel_demo
-    host/main.cpp
-    kernel/first_kernel.cpp
+find_library(CANN_ACL_LIBRARY
+    NAMES ascendcl acl_rt
+    HINTS ${CANN_ROOT_HINTS}
+    PATH_SUFFIXES lib64 "${CMAKE_SYSTEM_PROCESSOR}-linux/lib64" aarch-linux/lib64
+    NO_DEFAULT_PATH
 )
+if(NOT CANN_ACL_LIBRARY)
+    message(FATAL_ERROR "Could not find the CANN ACL runtime library. Source the CANN set_env.sh.")
+endif()
+get_filename_component(CANN_RUNTIME_LIBRARY_DIR "${CANN_ACL_LIBRARY}" DIRECTORY)
+message(STATUS "CANN ACL runtime library: ${CANN_ACL_LIBRARY}")
 
+set_source_files_properties(kernel/first_kernel.cpp PROPERTIES LANGUAGE ASC)
+add_library(first_kernel_device STATIC kernel/first_kernel.cpp)
+target_include_directories(first_kernel_device PRIVATE "${CANN_ACL_INCLUDE_DIR}")
+
+add_executable(first_kernel_demo host/main.cpp)
 target_include_directories(first_kernel_demo PRIVATE "${CANN_ACL_INCLUDE_DIR}")
-set_target_properties(first_kernel_demo PROPERTIES LINKER_LANGUAGE ASC)
+target_link_directories(first_kernel_demo PRIVATE "${CANN_RUNTIME_LIBRARY_DIR}")
+target_link_libraries(first_kernel_demo PRIVATE first_kernel_device ascendc_runtime "${CANN_ACL_LIBRARY}" runtime)
+set_target_properties(first_kernel_demo PROPERTIES LINKER_LANGUAGE CXX)
