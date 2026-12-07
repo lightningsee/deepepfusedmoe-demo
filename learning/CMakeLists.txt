@@ -42,5 +42,11 @@ target_include_directories(first_kernel_device PRIVATE "${CANN_ACL_INCLUDE_DIR}"
 add_executable(first_kernel_demo host/main.cpp)
 target_include_directories(first_kernel_demo PRIVATE "${CANN_ACL_INCLUDE_DIR}")
 target_link_directories(first_kernel_demo PRIVATE "${CANN_RUNTIME_LIBRARY_DIR}")
-target_link_libraries(first_kernel_demo PRIVATE first_kernel_device ascendc_runtime "${CANN_ACL_LIBRARY}" runtime)
+target_link_libraries(first_kernel_demo PRIVATE
+    first_kernel_device
+    ascendc_runtime
+    "${CANN_ACL_LIBRARY}"
+    runtime
+    profapi
+)
 set_target_properties(first_kernel_demo PROPERTIES LINKER_LANGUAGE CXX)
