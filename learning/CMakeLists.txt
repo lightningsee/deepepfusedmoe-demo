@@ -56,3 +56,30 @@ target_link_libraries(first_kernel_demo PRIVATE
     unified_dlog
 )
 set_target_properties(first_kernel_demo PROPERTIES LINKER_LANGUAGE CXX)
+
+set_source_files_properties(kernel/first_matmul.cpp PROPERTIES LANGUAGE ASC)
+add_library(first_matmul_device STATIC EXCLUDE_FROM_ALL kernel/first_matmul.cpp)
+target_include_directories(first_matmul_device PRIVATE "${CANN_ACL_INCLUDE_DIR}")
+
+add_executable(first_matmul_demo EXCLUDE_FROM_ALL host/matmul_main.cpp)
+target_compile_features(first_matmul_demo PRIVATE cxx_std_17)
+target_include_directories(first_matmul_demo PRIVATE "${CANN_ACL_INCLUDE_DIR}")
+target_link_directories(first_matmul_demo PRIVATE "${CANN_RUNTIME_LIBRARY_DIR}")
+target_link_libraries(first_matmul_demo PRIVATE
+    first_matmul_device
+    tiling_api
+    register
+    platform
+    ascendc_runtime
+    "${CANN_ACL_LIBRARY}"
+    runtime
+    profapi
+    ascend_dump
+    mmpa
+    c_sec
+    error_manager
+    unified_dlog
+    m
+    dl
+)
+set_target_properties(first_matmul_demo PROPERTIES LINKER_LANGUAGE CXX)
