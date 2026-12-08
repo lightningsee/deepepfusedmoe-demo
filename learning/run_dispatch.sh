@@ -26,7 +26,7 @@ cleanup() {
             wait "$pid" 2>/dev/null || true
         fi
     done
-    rm -f -- "$exchange_dir"/{sender.pid,window.key,sender.done}{,.tmp}
+    rm -f -- "$exchange_dir"/{device.0,device.1,sender.pid,window.key,sender.done}{,.tmp}
     rmdir -- "$exchange_dir"
 }
 trap cleanup EXIT

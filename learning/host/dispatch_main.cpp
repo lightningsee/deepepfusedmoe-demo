@@ -51,8 +51,10 @@ int main(int argc, char** argv)
 
     int status = 0;
     int device = 0;
+    int peerDevice = 0;
     bool aclInitialized = false;
     bool deviceSelected = false;
+    bool peerAccessEnabled = false;
     void* localWindow = nullptr;
     std::array<char, 65> windowKey{};
     bool windowExported = false;
@@ -70,6 +72,17 @@ int main(int argc, char** argv)
 
         std::printf("rank %d selected device %d\n", rank, device);
         const std::filesystem::path exchangeDir = argv[3];
+        PublishRecord(exchangeDir / ("device." + std::to_string(rank)), std::to_string(device));
+        peerDevice = std::stoi(WaitForRecord(exchangeDir / ("device." + std::to_string(1 - rank))));
+        int32_t canAccessPeer = 0;
+        CheckAcl(aclrtDeviceCanAccessPeer(&canAccessPeer, device, peerDevice), "check peer access");
+        if (canAccessPeer != 1) {
+            throw std::runtime_error("Peer access unavailable from device " + std::to_string(device) +
+                                     " to device " + std::to_string(peerDevice));
+        }
+        CheckAcl(aclrtDeviceEnablePeerAccess(peerDevice, 0), "enable peer access");
+        peerAccessEnabled = true;
+
         if (rank == 0) {
             int32_t senderPid = 0;
             CheckAcl(aclrtDeviceGetBareTgid(&senderPid), "get sender PID"); // 取得pid
@@ -78,8 +91,8 @@ int main(int argc, char** argv)
 
             void* peerWindow = nullptr;
             CheckAcl(aclrtIpcMemImportByKey(&peerWindow, peerKey.c_str(),
-                                        ACL_RT_IPC_MEM_IMPORT_FLAG_ENABLE_PEER_ACCESS),
-                    "import rank 1 receive window");
+                                         ACL_RT_IPC_MEM_IMPORT_FLAG_DEFAULT),
+                     "import rank 1 receive window");
 
             std::puts("rank 0 imported rank 1 receive window");
 
@@ -115,6 +128,9 @@ int main(int argc, char** argv)
         status = 1;
     } else if (localWindow != nullptr) {
         aclrtFree(localWindow);
+    }
+    if (peerAccessEnabled) {
+        aclrtDeviceDisablePeerAccess(peerDevice);
     }
     if (deviceSelected) {
         aclrtResetDevice(device);
