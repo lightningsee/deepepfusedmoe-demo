@@ -83,3 +83,15 @@ target_link_libraries(first_matmul_demo PRIVATE
     dl
 )
 set_target_properties(first_matmul_demo PROPERTIES LINKER_LANGUAGE CXX)
+
+# Prefer the dedicated ACL runtime for this Host-only target.
+find_library(CANN_DISPATCH_ACL_LIBRARY NAMES acl_rt
+    PATHS "${CANN_RUNTIME_LIBRARY_DIR}" NO_DEFAULT_PATH)
+if(NOT CANN_DISPATCH_ACL_LIBRARY)
+    set(CANN_DISPATCH_ACL_LIBRARY "${CANN_ACL_LIBRARY}")
+endif()
+
+add_executable(dispatch_demo EXCLUDE_FROM_ALL host/dispatch_main.cpp)
+target_compile_features(dispatch_demo PRIVATE cxx_std_17)
+target_include_directories(dispatch_demo PRIVATE "${CANN_ACL_INCLUDE_DIR}")
+target_link_libraries(dispatch_demo PRIVATE "${CANN_DISPATCH_ACL_LIBRARY}")

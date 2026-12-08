@@ -1,12 +1,11 @@
 // 第4个看的文件
-#include "acl/acl.h"
+#include "check_acl.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "tiling/tiling_api.h"
 #include <array>
 #include <cstdio>
 #include "../../reference.h"
 #include <stdexcept>
-#include <string>
 
 
 void LaunchFirstMatmul(void* input, void* weight, void* output,
@@ -33,24 +32,11 @@ AscendC::tiling::TCubeTiling MakeTiling(platform_ascendc::PlatformAscendC& platf
     return tiling;
 }
 
-static void CheckAcl(aclError result, const char* operation)
-{
-    if (result != ACL_SUCCESS) {
-        throw std::runtime_error(std::string(operation) + " failed: " + std::to_string(result));
-    }
-}
-
 int main()
 {
-    if (aclInit(nullptr) != ACL_SUCCESS) {
-        return 1;
-    }
-    if (aclrtSetDevice(0) != ACL_SUCCESS) {
-        aclFinalize();
-        return 1;
-    }
-
     int status = 0;
+    bool aclInitialized = false;
+    bool deviceSelected = false;
     void* workspace = nullptr;
     void* tilingGm = nullptr;
     void* inputGm = nullptr;
@@ -59,6 +45,11 @@ int main()
     aclrtStream stream = nullptr;
 
     try {
+        CheckAcl(aclInit(nullptr), "aclInit");
+        aclInitialized = true;
+        CheckAcl(aclrtSetDevice(0), "aclrtSetDevice");
+        deviceSelected = true;
+
         auto* platform = platform_ascendc::PlatformAscendCManager::GetInstance();
         if (platform == nullptr) {
             throw std::runtime_error("Could not get the Ascend device platform");
@@ -131,7 +122,11 @@ int main()
             aclrtFree(address);
         }
     }
-    aclrtResetDevice(0);
-    aclFinalize();
+    if (deviceSelected) {
+        aclrtResetDevice(0);
+    }
+    if (aclInitialized) {
+        aclFinalize();
+    }
     return status;
 }

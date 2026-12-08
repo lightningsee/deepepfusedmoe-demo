@@ -4,8 +4,10 @@ set -euo pipefail
 build_args=(--parallel --verbose)
 if (( $# == 1 )) && [[ $1 == matmul ]]; then
     build_args+=(--target first_matmul_demo)
+elif (( $# == 1 )) && [[ $1 == dispatch ]]; then
+    build_args+=(--target dispatch_demo)
 elif (( $# != 0 )); then
-    echo "Usage: bash $0 [matmul]" >&2
+    echo "Usage: bash $0 [matmul|dispatch]" >&2
     exit 2
 fi
 
