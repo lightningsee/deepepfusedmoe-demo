@@ -84,14 +84,31 @@ target_link_libraries(first_matmul_demo PRIVATE
 )
 set_target_properties(first_matmul_demo PROPERTIES LINKER_LANGUAGE CXX)
 
-# Prefer the dedicated ACL runtime for this Host-only target.
+# Prefer the dedicated ACL runtime for the Dispatch Host calls.
 find_library(CANN_DISPATCH_ACL_LIBRARY NAMES acl_rt
     PATHS "${CANN_RUNTIME_LIBRARY_DIR}" NO_DEFAULT_PATH)
 if(NOT CANN_DISPATCH_ACL_LIBRARY)
     set(CANN_DISPATCH_ACL_LIBRARY "${CANN_ACL_LIBRARY}")
 endif()
 
+set_source_files_properties(kernel/dispatch_send.cpp kernel/dispatch_recv.cpp PROPERTIES LANGUAGE ASC)
+add_library(dispatch_device STATIC EXCLUDE_FROM_ALL kernel/dispatch_send.cpp kernel/dispatch_recv.cpp)
+target_include_directories(dispatch_device PRIVATE "${CANN_ACL_INCLUDE_DIR}")
+
 add_executable(dispatch_demo EXCLUDE_FROM_ALL host/dispatch_main.cpp)
 target_compile_features(dispatch_demo PRIVATE cxx_std_17)
 target_include_directories(dispatch_demo PRIVATE "${CANN_ACL_INCLUDE_DIR}")
-target_link_libraries(dispatch_demo PRIVATE "${CANN_DISPATCH_ACL_LIBRARY}")
+target_link_directories(dispatch_demo PRIVATE "${CANN_RUNTIME_LIBRARY_DIR}")
+target_link_libraries(dispatch_demo PRIVATE
+    dispatch_device
+    ascendc_runtime
+    "${CANN_DISPATCH_ACL_LIBRARY}"
+    runtime
+    profapi
+    ascend_dump
+    mmpa
+    c_sec
+    error_manager
+    unified_dlog
+)
+set_target_properties(dispatch_demo PROPERTIES LINKER_LANGUAGE CXX)

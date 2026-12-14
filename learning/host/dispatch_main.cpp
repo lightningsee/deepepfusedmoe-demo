@@ -13,6 +13,9 @@
 
 constexpr std::size_t kIpcKeyBytes = 65;
 
+void LaunchDispatchSend(void* token, void* peerWindow, aclrtStream stream);
+void LaunchDispatchRecv(void* localwindow, void* output, aclrtStream stream);
+
 static void PublishRecord(const std::filesystem::path& path, std::string_view value)
 {
     const auto tempPath = path.string() + ".tmp";
@@ -74,9 +77,13 @@ int main(int argc, char** argv)
     bool aclInitialized = false;
     bool deviceSelected = false;
     bool peerAccessEnabled = false;
+    bool creatStream = false;
     void* localWindow = nullptr;
+    void* tokenGM = nullptr;
+    void* outputGM =nullptr;
     std::array<char, kIpcKeyBytes> windowKey{};
     bool windowExported = false;
+    aclrtStream stream = nullptr;
 
     try {
         const int rank = std::stoi(argv[1]);
@@ -90,6 +97,8 @@ int main(int argc, char** argv)
         deviceSelected = true;
 
         std::printf("rank %d selected device %d\n", rank, device);
+        CheckAcl(aclrtCreateStream(&stream),"aclrtCreateStream");
+        creatStream = true;
         const std::filesystem::path exchangeDir = argv[3];
         PublishRecord(exchangeDir / ("device." + std::to_string(rank)), std::to_string(device));
         peerDevice = std::stoi(WaitForRecord(exchangeDir / ("device." + std::to_string(1 - rank))));
@@ -102,8 +111,19 @@ int main(int argc, char** argv)
         CheckAcl(aclrtDeviceEnablePeerAccess(peerDevice, 0), "enable peer access");
         peerAccessEnabled = true;
 
+         const auto tokenBytes = demo::kWidth * sizeof(aclFloat16);
         if (rank == 0) {
             int32_t senderPid = 0;
+            std::array<aclFloat16, 16 * 1> hosttoken{};
+            for (int k = 0; k < 16; ++k) {
+            hosttoken[k] = aclFloatToFloat16(static_cast<float>(k + 1));
+            }
+
+
+            CheckAcl(aclrtMalloc(&tokenGM, tokenBytes, ACL_MEM_MALLOC_HUGE_FIRST), "allocate token");
+            CheckAcl(aclrtMemcpy(tokenGM, tokenBytes, hosttoken.data(), tokenBytes, ACL_MEMCPY_HOST_TO_DEVICE),
+                    "upload token");
+
             CheckAcl(aclrtDeviceGetBareTgid(&senderPid), "get sender PID"); // 取得pid
             PublishRecord(exchangeDir / "sender.pid", std::to_string(senderPid));
             const auto peerKey = ReadWindowKey(exchangeDir / "window.key");
@@ -113,12 +133,17 @@ int main(int argc, char** argv)
             CheckAcl(aclrtIpcMemImportByKey(&peerWindow, peerKey.data(),
                                          ACL_RT_IPC_MEM_IMPORT_FLAG_DEFAULT),
                      "import rank 1 receive window");
-
             std::puts("rank 0 imported rank 1 receive window");
 
+            LaunchDispatchSend(tokenGM,peerWindow,stream);
+
+            CheckAcl(aclrtSynchronizeStream(stream), "wait for dispatch send");
             CheckAcl(aclrtIpcMemClose(peerKey.data()), "close imported receive window");
             PublishRecord(exchangeDir / "sender.done", "done");
+
+
         } else {
+            std::array<aclFloat16, 16 * 1> hostoutput{};
             CheckAcl(aclrtMallocWithCfg(&localWindow, demo::kWindowBytes,
                                     ACL_MEM_MALLOC_HUGE_FIRST_P2P, nullptr),
                     "allocate receive window");
@@ -135,11 +160,43 @@ int main(int argc, char** argv)
             PublishRecord(exchangeDir / "window.key",
                           std::string_view(windowKey.data(), windowKey.size()));
             std::printf("rank 1 published %zu bytes of IPC window key\n", windowKey.size());
+
+            CheckAcl(aclrtMalloc(&outputGM, tokenBytes, ACL_MEM_MALLOC_HUGE_FIRST), "allocate output");
+
+            LaunchDispatchRecv(localWindow,outputGM,stream);
+            CheckAcl(aclrtSynchronizeStream(stream), "wait for dispatch receive");
+            CheckAcl(aclrtMemcpy(hostoutput.data(), tokenBytes, outputGM, tokenBytes, ACL_MEMCPY_DEVICE_TO_HOST),
+                    "download  token to host");
+
             WaitForRecord(exchangeDir / "sender.done");
+            bool flag = true;
+            for(int k = 0;k < 16;k++){
+                if(hostoutput[k] != aclFloatToFloat16(static_cast<float>(k + 1))){
+                    flag = false;
+                    break;
+                }
+            }
+            if (!flag) {
+                std::fprintf(stderr, "Dispatch token does not match expected values\n");
+                status = 1;
+            } else {
+                std::puts("Dispatch: all token values match");
+            }
         }
+
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         status = 1;
+    }
+
+    if(creatStream){
+        aclrtDestroyStream(stream);
+    }// 先销毁stream 再取tokengm：发送 kernel 可能还在通过 stream 读取 tokenGM 启动发送 kernel→ 等 stream 同步成功→ 销毁 stream→ 释放 tokenGM
+    if (tokenGM != nullptr){
+    aclrtFree(tokenGM);
+    }
+    if(outputGM != nullptr){
+        aclrtFree(outputGM);
     }
     const aclError closeRet = windowExported
         ? aclrtIpcMemClose(windowKey.data())
