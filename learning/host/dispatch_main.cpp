@@ -16,6 +16,7 @@ constexpr std::size_t kIpcKeyBytes = 65;
 void LaunchDispatchSend(void* token, void* peerWindow, aclrtStream stream);
 void LaunchDispatchRecv(void* localwindow, void* output, aclrtStream stream);
 
+// 先写入临时文件并关闭，再改成正式文件名。对端打开正式文件时能读到完整记录。
 static void PublishRecord(const std::filesystem::path& path, std::string_view value)
 {
     const auto tempPath = path.string() + ".tmp";
@@ -26,6 +27,7 @@ static void PublishRecord(const std::filesystem::path& path, std::string_view va
     std::filesystem::rename(tempPath, path);
 }
 
+// 等待对端发布文件，最多等 30 秒。文本记录和二进制 key 共用这个入口。
 static std::ifstream WaitForFile(const std::filesystem::path& path)
 {
     using namespace std::chrono_literals;
@@ -43,6 +45,7 @@ static std::ifstream WaitForFile(const std::filesystem::path& path)
     throw std::runtime_error("Timed out waiting for " + path.string());
 }
 
+// 读取 PID、设备号或 done 等文本记录。
 static std::string WaitForRecord(const std::filesystem::path& path)
 {
     auto file = WaitForFile(path);
@@ -53,6 +56,7 @@ static std::string WaitForRecord(const std::filesystem::path& path)
     return value;
 }
 
+// 按原样读取全部 65 字节，保留 IPC key 内的空白、空字节和尾部字节。
 static std::array<char, kIpcKeyBytes> ReadWindowKey(const std::filesystem::path& path)
 {
     std::array<char, kIpcKeyBytes> key{};
@@ -64,6 +68,8 @@ static std::array<char, kIpcKeyBytes> ReadWindowKey(const std::filesystem::path&
     return key;
 }
 
+// 每个进程绑定一张卡。Host 交换设备号、PID 和 key 后，
+// rank 0 的 AIV 写对端 GM，rank 1 的 AIV 等 ready 并接收，最后由 rank 1 的 Host 校验。
 int main(int argc, char** argv)
 {
     if (argc != 4) {
@@ -100,6 +106,7 @@ int main(int argc, char** argv)
         CheckAcl(aclrtCreateStream(&stream),"aclrtCreateStream");
         creatStream = true;
         const std::filesystem::path exchangeDir = argv[3];
+        // rank 是进程角色，device 是该进程绑定的逻辑设备号。
         PublishRecord(exchangeDir / ("device." + std::to_string(rank)), std::to_string(device));
         peerDevice = std::stoi(WaitForRecord(exchangeDir / ("device." + std::to_string(1 - rank))));
         int32_t canAccessPeer = 0;
@@ -113,6 +120,7 @@ int main(int argc, char** argv)
 
          const auto tokenBytes = demo::kWidth * sizeof(aclFloat16);
         if (rank == 0) {
+            // 发送前先把测试 token [1, ..., 16] 上传到本卡 GM。
             int32_t senderPid = 0;
             std::array<aclFloat16, 16 * 1> hosttoken{};
             for (int k = 0; k < 16; ++k) {
@@ -124,7 +132,8 @@ int main(int argc, char** argv)
             CheckAcl(aclrtMemcpy(tokenGM, tokenBytes, hosttoken.data(), tokenBytes, ACL_MEMCPY_HOST_TO_DEVICE),
                     "upload token");
 
-            CheckAcl(aclrtDeviceGetBareTgid(&senderPid), "get sender PID"); // 取得pid
+            // 把授权所需的 PID 发给 rank 1，再等 rank 1 发布已授权的 key。
+            CheckAcl(aclrtDeviceGetBareTgid(&senderPid), "get sender PID");
             PublishRecord(exchangeDir / "sender.pid", std::to_string(senderPid));
             const auto peerKey = ReadWindowKey(exchangeDir / "window.key");
             std::printf("rank 0 read %zu bytes of IPC window key\n", peerKey.size());
@@ -139,11 +148,13 @@ int main(int argc, char** argv)
 
             CheckAcl(aclrtSynchronizeStream(stream), "wait for dispatch send");
             CheckAcl(aclrtIpcMemClose(peerKey.data()), "close imported receive window");
+            // 通知 rank 1，发送已完成，导入侧也已关闭窗口映射。
             PublishRecord(exchangeDir / "sender.done", "done");
 
 
         } else {
             std::array<aclFloat16, 16 * 1> hostoutput{};
+            // rank 1 拥有收件窗口。清零后 ready 从 0 开始，授权给 rank 0 后再发布 key。
             CheckAcl(aclrtMallocWithCfg(&localWindow, demo::kWindowBytes,
                                     ACL_MEM_MALLOC_HUGE_FIRST_P2P, nullptr),
                     "allocate receive window");
@@ -168,6 +179,7 @@ int main(int argc, char** argv)
             CheckAcl(aclrtMemcpy(hostoutput.data(), tokenBytes, outputGM, tokenBytes, ACL_MEMCPY_DEVICE_TO_HOST),
                     "download  token to host");
 
+            // 接收已经完成。这里等导入侧关闭映射，为后续关闭导出窗口做准备。
             WaitForRecord(exchangeDir / "sender.done");
             bool flag = true;
             for(int k = 0;k < 16;k++){
@@ -189,15 +201,17 @@ int main(int argc, char** argv)
         status = 1;
     }
 
+    // 正常路径已同步 stream。清理时先销毁 stream，再释放本进程的设备缓冲区。
     if(creatStream){
         aclrtDestroyStream(stream);
-    }// 先销毁stream 再取tokengm：发送 kernel 可能还在通过 stream 读取 tokenGM 启动发送 kernel→ 等 stream 同步成功→ 销毁 stream→ 释放 tokenGM
+    }
     if (tokenGM != nullptr){
     aclrtFree(tokenGM);
     }
     if(outputGM != nullptr){
         aclrtFree(outputGM);
     }
+    // 导出侧先关闭 IPC key，关闭成功后才释放窗口对应的 GM。
     const aclError closeRet = windowExported
         ? aclrtIpcMemClose(windowKey.data())
         : ACL_SUCCESS;

@@ -1,4 +1,4 @@
-// 第4个看的文件
+// 单卡专家计算练习。Host 准备矩阵、tiling 和 workspace，启动 AIC 后校验输出。
 #include "check_acl.h"
 #include "tiling/platform/platform_ascendc.h"
 #include "tiling/tiling_api.h"
@@ -11,6 +11,7 @@
 void LaunchFirstMatmul(void* input, void* weight, void* output,
                        void* tilingGm, void* workspace, aclrtStream stream);
 
+// 用当前设备信息为固定的 16×16×16 矩阵乘生成单 AIC 配置。
 AscendC::tiling::TCubeTiling MakeTiling(platform_ascendc::PlatformAscendC& platform)
 {
     namespace mt = matmul_tiling;
@@ -55,10 +56,12 @@ int main()
             throw std::runtime_error("Could not get the Ascend device platform");
         }
 
+        // Matmul API 的临时工作区大小由设备平台给出。
         const auto workspaceBytes = platform->GetLibApiWorkSpaceSize();
         CheckAcl(aclrtMalloc(&workspace, workspaceBytes, ACL_MEM_MALLOC_HUGE_FIRST),
                  "allocate Matmul workspace");
 
+        // A 的第 0 行是 token，其余行保持为 0。B 模拟 rank 1 的专家权重。
         std::array<aclFloat16, 16 * 16> hostA{};
         std::array<aclFloat16, 16 * 16> hostB{};
         for (int k = 0; k < 16; ++k) {
@@ -94,6 +97,7 @@ int main()
         LaunchFirstMatmul(inputGm, weightGm, outputGm, tilingGm, workspace, stream);
         CheckAcl(aclrtSynchronizeStream(stream), "synchronize Matmul stream");
 
+        // 第 0 行对应唯一的 token，只拷回这一行和 CPU 参考结果比较。
         std::array<float, 16> hostC{};
         const auto tokenBytes = hostC.size() * sizeof(float);
         CheckAcl(aclrtMemcpy(hostC.data(), tokenBytes, outputGm, tokenBytes,

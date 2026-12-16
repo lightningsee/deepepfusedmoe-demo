@@ -1,13 +1,11 @@
-#include "acl/acl.h"
+#include <acl/acl.h>
 #include <cstdio>
 
 using namespace std;
 void LaunchFirstKernel(void *output, aclrtStream stream);
 
+// 单卡 AIV 练习。Host 分配输出 GM、提交 kernel，等待后拷回并检查 8 个值。
 int main(){
-      // 1. 用 aclInit 初始化 ACL。
-    // 2. 用 aclrtSetDevice 选设备 0。
-    // 3. 用 aclrtMalloc 给 output 申请 8 个 int32_t 的设备内存。
     constexpr int32_t kOutputSize = 8;
     constexpr int32_t ByteSize = kOutputSize * sizeof(int32_t);
     aclInit(nullptr);
@@ -17,7 +15,8 @@ int main(){
     aclrtStream stream = nullptr;
     aclError ret = aclrtCreateStream(&stream); // > // 创建成功时返回 ACL_SUCCESS，并把新建的句柄写入 stream，失败返回错误码 
     LaunchFirstKernel(output, stream);
-    ret = aclrtSynchronizeStream(stream); //> 同步stream，确保kernel执行完成。HOST侧调用这个函数，函数中通过<<<>>>将任务提交给NPU里的AIV进行处理，该函数会让CPU当前线程阻塞，直到AIV处理完成后才会返回。否则CPU线程会继续往下执行。
+    // Host 等这个 stream 中已提交的工作完成，再从设备拷回结果。
+    ret = aclrtSynchronizeStream(stream);
     int flag = 0;
     if(ret != ACL_SUCCESS){
         printf("Error: aclrtSynchronizeStream failed with error code %d\n", ret);

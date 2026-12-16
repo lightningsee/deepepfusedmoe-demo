@@ -1,5 +1,4 @@
 // 参考API库 https://asc.gitcode.com/api/SIMD-API/SIMD-API.html
-// 三
 #include "kernel_operator.h"
 #include "acl/acl.h"
 
@@ -10,10 +9,13 @@ using namespace AscendC;
 
 
 
+// 单 AIC 专家计算。从 GM 读入 FP16 矩阵 A 和 B，将 FP32 结果 C 写回 GM。
+// tilingGm 保存 Host 生成的配置，workspace 提供 Matmul API 的临时工作区。
 __global__ __cube__ void first_matmul(GM_ADDR input, GM_ADDR weight, GM_ADDR output, GM_ADDR tilingGm, GM_ADDR workspace)
 {
-    AscendC::tiling::TCubeTiling tiling{};// 这个tiling是一个结构体，里面包含了矩阵乘法的各种参数和配置
-    auto* dst = reinterpret_cast<uint32_t*>(&tiling);// 把 tiling 的地址按每 4 字节一组来访问」，原来的结构体字段类型保持原样
+    // 把 Host 上传的 tiling 按 4 字节一组从 GM 读入本地结构体。
+    AscendC::tiling::TCubeTiling tiling{};
+    auto* dst = reinterpret_cast<uint32_t*>(&tiling);
     auto* src = reinterpret_cast<__gm__ const uint32_t*>(tilingGm);
 
     static_assert(sizeof(tiling) % sizeof(uint32_t) == 0);// 确保tiling的大小是32位整数的倍数，用4字节搬运完tilingGm
@@ -43,6 +45,7 @@ __global__ __cube__ void first_matmul(GM_ADDR input, GM_ADDR weight, GM_ADDR out
     mm.End(); // 结束矩阵乘的操作
 }
 
+// Host 启动入口，将一个 AIC 的 Matmul 任务提交到指定 stream。
 void LaunchFirstMatmul(void* input, void* weight, void* output,
                        void* tilingGm, void* workspace, aclrtStream stream)
 {

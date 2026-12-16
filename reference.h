@@ -5,11 +5,13 @@
 #include <array>
 
 namespace demo {
+// 为每个源 rank 和轮次生成不同的测试 token，各列依次递增。
 inline int InputValue(int rank, int round, uint32_t col)
 {
     return 1 + static_cast<int>(col) + 20 * rank + 40 * (round - 1);
 }
 
+// 生成稀疏专家权重，每列只有两个非零值，方便手算校验。
 inline int WeightValue(int expertRank, uint32_t row, uint32_t col)
 {
     if (row == col) {
@@ -18,6 +20,7 @@ inline int WeightValue(int expertRank, uint32_t row, uint32_t col)
     return row == (col + 1) % kWidth ? -(1 + expertRank) : 0;
 }
 
+// CPU 参考。固定路由到另一 rank 的专家，逐列计算行向量 token 乘权重矩阵的结果。
 inline std::array<float, kWidth> Reference(int sourceRank, int round)
 {
     const int expertRank = 1 - sourceRank;
